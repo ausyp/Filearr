@@ -3,7 +3,8 @@ from backend.core.language import get_refined_language
 from backend.core.quality import get_quality_score
 from backend.core.decision import decide
 from backend.core.file_ops import move_file, rejection_move
-from backend.core.tmdb import get_movie_metadata
+from backend.core.tmdb import get_movie_metadata, get_movie_by_id
+from backend.core.safety import MIN_MOVIE_SIZE_BYTES
 from backend.core.safety import evaluate_safety, extract_filename_language
 from backend.core.tv import parse_episode, get_show_metadata, decide_episode, episode_label, MIN_EPISODE_SIZE_BYTES
 from backend.db.database import SessionLocal
@@ -149,17 +150,19 @@ def process_file(path):
         logger.warning(f"Could not confidently identify movie for {filename}")
         return {"status": "skipped", "reason": "Low TMDB confidence"}
 
-    # 5. Detect Language & Quality
+    return file_movie(path, metadata)
+
+def file_movie(path, metadata):
+    """Language, quality, destination and move for a movie whose TMDB match is settled"""
+    filename = os.path.basename(path)
     filename_lang = extract_filename_language(filename)
     language = get_refined_language(path, metadata, filename_lang=filename_lang)
     quality = get_quality_score(path)
 
     logger.info(f"Analyzed {filename}: Movie={metadata['title']} ({metadata['year']}), Lang={language}, Quality={quality}")
 
-    # 6. Make Decision
     decision = decide(path, language, quality, False, metadata)
 
-    # 7. Execute Decision
     if decision.action == "move":
         return execute_move(path, decision, metadata, language, quality)
     elif decision.action == "reject":
@@ -167,3 +170,23 @@ def process_file(path):
     else:
         logger.info(f"Decision for {filename}: {decision.action} - {decision.reason}")
         return {"status": "ignored", "reason": decision.reason}
+
+def process_with_match(path, tmdb_id):
+    """
+    File a movie under a TMDB match picked by hand in the dashboard. The sample and size checks
+    still apply; the filename checks and the confidence threshold don't, since the user chose.
+    """
+    filename = os.path.basename(path)
+    if not os.path.isfile(path):
+        return {"status": "skipped", "reason": "File no longer exists"}
+    if "sample" in filename.lower():
+        return {"status": "skipped", "reason": "Sample file"}
+    try:
+        if os.path.getsize(path) < MIN_MOVIE_SIZE_BYTES:
+            return {"status": "skipped", "reason": "Too small to be full movie"}
+    except OSError:
+        return {"status": "skipped", "reason": "Unable to determine file size"}
+
+    metadata = get_movie_by_id(tmdb_id)
+    logger.info(f"Manual match for {filename}: {metadata['title']} ({metadata['year']}), TMDB {metadata['tmdb_id']}")
+    return file_movie(path, metadata)

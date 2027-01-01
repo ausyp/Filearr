@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 
 {% block title %}Dashboard{% endblock %}
-{% block subtitle %}<p>What the watcher is doing and what it has done.</p>{% endblock %}
 
 {% block content %}
 
@@ -12,73 +11,40 @@
             <div class="path" id="watchedPath"></div>
         </div>
         <div class="btn-row">
-            <button type="button" id="btnStart" class="btn btn-primary" onclick="controlWatcher('start')" hidden>Start watcher</button>
-            <button type="button" id="btnStop" class="btn" onclick="controlWatcher('stop')" hidden>Stop watcher</button>
-            <button type="button" id="btnRestart" class="btn" onclick="controlWatcher('restart')">Restart</button>
-            <button type="button" id="btnRescan" class="btn" onclick="controlWatcher('rescan-skipped')"
-                title="Re-check every file still in the watch folder, including ones skipped earlier">Rescan skipped files</button>
+            <button type="button" id="btnStart" class="btn btn-sm btn-primary" onclick="controlWatcher('start')" hidden>Start watcher</button>
+            <button type="button" id="btnStop" class="btn btn-sm" onclick="controlWatcher('stop')" hidden>Stop</button>
+            <button type="button" id="btnRestart" class="btn btn-sm" onclick="controlWatcher('restart')">Restart</button>
+            <button type="button" id="btnRescan" class="btn btn-sm" onclick="controlWatcher('rescan-skipped')"
+                title="Re-check every file still in the watch folder, including ones skipped earlier">Rescan skipped</button>
         </div>
     </div>
-    <div class="stats">
-        <div class="stat">
-            <div class="stat-label">Processed today</div>
-            <div class="stat-value" id="processedToday">–</div>
-        </div>
-        <div class="stat">
-            <div class="stat-label">Ignored today</div>
-            <div class="stat-value" id="ignoredToday">–</div>
-        </div>
-        <div class="stat">
-            <div class="stat-label">Failed today</div>
-            <div class="stat-value" id="errorsToday">–</div>
-        </div>
-        <div class="stat">
-            <div class="stat-label">Last activity</div>
-            <div class="stat-value small" id="lastActivity">–</div>
-        </div>
-    </div>
+    <p class="today-line" id="todayLine">&nbsp;</p>
 </div>
 
 {% if error_logs %}
 <div class="card card-danger">
     <div class="card-header">
-        <h2>Recent errors</h2>
-        <span class="muted">Click a row to see details</span>
+        <h2>Errors in the last day</h2>
+        <span class="muted">Tap one for details</span>
     </div>
-    <div class="scroll">
-        <table>
-            <thead>
-                <tr>
-                    <th>Time</th>
-                    <th>Source</th>
-                    <th>Message</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for log in error_logs %}
-                <tr {% if log.traceback %}class="clickable" onclick="toggleTraceback({{ log.id }})"{% endif %}>
-                    <td class="nowrap"><time data-utc="{{ log.timestamp.isoformat() }}"></time></td>
-                    <td><span class="badge badge-danger">{{ log.source }}</span></td>
-                    <td class="break">{{ log.message }}</td>
-                </tr>
-                {% if log.traceback %}
-                <tr id="traceback-{{ log.id }}" hidden>
-                    <td colspan="3"><pre class="traceback">{{ log.traceback }}</pre></td>
-                </tr>
-                {% endif %}
-                {% endfor %}
-            </tbody>
-        </table>
+    {% for log in error_logs %}
+    <div class="list-item tone-danger{% if log.traceback %} clickable{% endif %}" {% if log.traceback %}onclick="toggleTraceback({{ log.id }})"{% endif %}>
+        <div class="main">
+            <strong>{{ log.message }}</strong>
+            <div class="meta">{{ log.source }} · <time data-utc="{{ log.timestamp.isoformat() }}"></time></div>
+            {% if log.traceback %}<pre class="traceback" id="traceback-{{ log.id }}" hidden>{{ log.traceback }}</pre>{% endif %}
+        </div>
     </div>
+    {% endfor %}
 </div>
 {% endif %}
 
 <div class="card">
     <div class="card-header">
-        <h2>Live activity</h2>
-        <span class="muted" id="refreshTimer">Updating...</span>
+        <h2>Watch folder</h2>
+        <span class="muted" id="waitingCount"></span>
     </div>
-    <div id="activityFeed" class="scroll">
+    <div id="waitingList" class="scroll">
         <p class="empty">Loading...</p>
     </div>
 </div>
@@ -86,54 +52,49 @@
 <div class="grid-2">
     <div class="card">
         <div class="card-header">
-            <h2>Processed</h2>
-            <span class="muted">Moved into your library</span>
+            <h2>Added to library</h2>
         </div>
-        <div class="scroll">
-            <table>
-                <thead>
-                    <tr>
-                        <th>Movie</th>
-                        <th>Language</th>
-                        <th>Time</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody id="processedHistoryBody">
-                    <tr><td colspan="4" class="empty">Loading...</td></tr>
-                </tbody>
-            </table>
+        <div id="processedList" class="scroll">
+            <p class="empty">Loading...</p>
         </div>
     </div>
 
     <div class="card">
         <div class="card-header">
             <h2>Rejected</h2>
-            <span class="muted">Moved to the rejected folder</span>
         </div>
         <div class="scroll">
-            {% if rejected_files %}
-            <table>
-                <thead>
-                    <tr>
-                        <th>File</th>
-                        <th>Reason</th>
-                        <th>Time</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for file in rejected_files %}
-                    <tr>
-                        <td class="break">{{ file.filename }}</td>
-                        <td><span class="badge badge-danger">{{ file.reason }}</span></td>
-                        <td class="nowrap">{% if file.created_at %}<time data-utc="{{ file.created_at.isoformat() }}"></time>{% endif %}</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+            {% for file in rejected_files %}
+            <div class="list-item tone-danger">
+                <div class="main">
+                    <strong>{{ file.filename }}</strong>
+                    <div class="meta">{{ file.reason }}{% if file.created_at %} · <time data-utc="{{ file.created_at.isoformat() }}"></time>{% endif %}</div>
+                </div>
+            </div>
             {% else %}
-            <p class="empty">No rejected files.</p>
-            {% endif %}
+            <p class="empty">Nothing rejected.</p>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<div class="modal match-modal" id="matchModal" hidden>
+    <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="matchTitle">
+        <div class="modal-header">
+            <h2 id="matchTitle">Which movie is this?</h2>
+            <button type="button" class="close" onclick="closeMatch()" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p class="muted break" id="matchFile"></p>
+            <div id="matchCandidates"></div>
+            <form class="match-search" onsubmit="searchMatch(event)">
+                <label for="matchQuery">Not listed? Search TMDB</label>
+                <div class="input-group">
+                    <input type="text" id="matchQuery" placeholder="Title" autocomplete="off" enterkeyhint="search">
+                    <input type="text" id="matchYear" placeholder="Year" inputmode="numeric" maxlength="4" class="year-input">
+                    <button type="submit" class="btn">Search</button>
+                </div>
+            </form>
         </div>
     </div>
 </div>
@@ -142,10 +103,14 @@
 {% block scripts %}
 <script>
     let watcherRunning = false;
+    let matchPath = null;
+
+    const LANGUAGES = { ml: 'Malayalam', ta: 'Tamil', te: 'Telugu', hi: 'Hindi', kn: 'Kannada', en: 'English', bn: 'Bengali', mr: 'Marathi' };
+    const ACTION_LABELS = { detected: 'Checking', skipped: 'Skipped', failed: 'Failed' };
 
     function toggleTraceback(logId) {
-        const row = document.getElementById('traceback-' + logId);
-        if (row) row.hidden = !row.hidden;
+        const el = document.getElementById('traceback-' + logId);
+        if (el) el.hidden = !el.hidden;
     }
 
     async function loadStats() {
@@ -155,15 +120,16 @@
 
             document.getElementById('watcherStatus').textContent = watcherRunning ? 'Watcher running' : 'Watcher stopped';
             document.getElementById('watcherDot').className = 'status-dot ' + (watcherRunning ? 'on' : 'off');
-            document.getElementById('watchedPath').textContent = data.watched_path ? `Watching ${data.watched_path}` : 'Not watching any folder';
+            document.getElementById('watchedPath').textContent = data.watched_path || 'Not watching any folder';
             document.getElementById('btnStart').hidden = watcherRunning;
             document.getElementById('btnStop').hidden = !watcherRunning;
             document.getElementById('btnRescan').disabled = !watcherRunning;
 
-            document.getElementById('processedToday').textContent = data.processed_today;
-            document.getElementById('ignoredToday').textContent = data.ignored_today;
-            document.getElementById('errorsToday').textContent = data.errors_today;
-            document.getElementById('lastActivity').textContent = data.last_activity ? formatTime(data.last_activity) : 'None yet';
+            const parts = [`${data.processed_today} added`];
+            if (data.errors_today) parts.push(`${data.errors_today} failed`);
+            if (data.ignored_today) parts.push(`${data.ignored_today} ignored`);
+            const last = data.last_activity ? ` · last activity ${formatTime(data.last_activity)}` : '';
+            document.getElementById('todayLine').textContent = `Today: ${parts.join(', ')}${last}`;
         } catch (e) {
             document.getElementById('watcherStatus').textContent = 'Watcher status unavailable';
             document.getElementById('watcherDot').className = 'status-dot';
@@ -174,7 +140,7 @@
         'start': { done: 'Watcher started' },
         'stop': { done: 'Watcher stopped', confirm: 'New files will not be picked up until you start it again.', confirmText: 'Stop watcher', danger: true },
         'restart': { done: 'Watcher restarted' },
-        'rescan-skipped': { done: 'Rescan started. Results will show in Live activity.' },
+        'rescan-skipped': { done: 'Rescan started' },
     };
 
     async function controlWatcher(action) {
@@ -192,46 +158,45 @@
         loadStats();
     }
 
-    async function loadActivity() {
-        const feed = document.getElementById('activityFeed');
+    async function loadWaiting() {
+        const list = document.getElementById('waitingList');
         try {
-            const activities = await api('/api/monitoring/activity?limit=15');
-            if (!activities.length) {
-                feed.innerHTML = '<p class="empty">No activity yet. New files in the watch folder will show up here.</p>';
+            const items = await api('/api/watch-folder');
+            items.sort((a, b) => b.needs_match - a.needs_match);  // stable: newest first within each group
+            const toMatch = items.filter(i => i.needs_match).length;
+            document.getElementById('waitingCount').textContent =
+                toMatch ? `${toMatch} need${toMatch === 1 ? 's' : ''} a match` : '';
+            if (!items.length) {
+                list.innerHTML = '<p class="empty">Nothing waiting. New files will show up here.</p>';
                 return;
             }
-
-            feed.innerHTML = activities.map(a => {
-                const name = baseName(a.file_path);
-                const details = [];
-                if (a.language) details.push(`Language: ${escapeHtml(a.language)}`);
-                if (a.destination) details.push(`Moved to: ${escapeHtml(a.destination)}`);
-                if (a.reason && !a.destination) details.push(escapeHtml(a.reason));
-                const source = a.source === 'cleanup' ? ' · Cleanup' : '';
-                const canIgnore = a.source === 'watcher' && ['detected', 'failed', 'skipped'].includes(a.action);
-                const ignoreBtn = canIgnore
-                    ? `<button type="button" class="btn btn-sm" onclick="ignoreFile(${jsArg(a.file_path)}, ${jsArg(name)})">Ignore</button>`
-                    : '';
+            list.innerHTML = items.map(i => {
+                const reason = i.needs_match ? 'Not sure which movie this is' : i.reason;
+                const tone = i.needs_match ? 'warning' : statusTone(i.action);
+                const label = ACTION_LABELS[i.action] || statusLabel(i.action);
+                const actions = i.needs_match
+                    ? `<button type="button" class="btn btn-sm btn-primary" onclick="openMatch(${jsArg(i.file_path)})">Choose match</button>`
+                    : `<span class="badge badge-${tone}">${escapeHtml(label)}</span>`;
+                const ignore = i.action === 'detected' ? ''
+                    : `<button type="button" class="btn btn-sm btn-link" onclick="ignoreFile(${jsArg(i.file_path)}, ${jsArg(i.filename)})">Ignore</button>`;
                 return `
-                    <div class="list-item tone-${statusTone(a.action)}">
+                    <div class="list-item tone-${tone}">
                         <div class="main">
-                            <strong>${escapeHtml(name)}</strong>
-                            ${details.map(d => `<div class="meta">${d}</div>`).join('')}
-                            <div class="meta">${formatTime(a.timestamp)}${source}</div>
+                            <strong>${escapeHtml(i.filename)}</strong>
+                            <div class="meta">${reason ? escapeHtml(reason) + ' · ' : ''}${formatTime(i.timestamp)}</div>
                         </div>
-                        <div class="side">${badge(a.action)}${ignoreBtn}</div>
+                        <div class="side">${actions}${ignore}</div>
                     </div>`;
             }).join('');
-            document.getElementById('refreshTimer').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
         } catch (e) {
-            feed.innerHTML = '<p class="empty" style="color: var(--danger);">Could not load activity.</p>';
+            list.innerHTML = '<p class="empty" style="color: var(--danger);">Could not load the watch folder.</p>';
         }
     }
 
     async function ignoreFile(filePath, filename) {
         const reason = await confirmDialog({
             title: 'Ignore this file?',
-            message: `Filearr will stop processing "${filename}". You can undo this under Settings → Ignored files.`,
+            message: `Filearr will leave "${filename}" alone. You can undo this under Settings → Ignored files.`,
             confirmText: 'Ignore file',
             input: { label: 'Reason (optional)', value: 'Manually ignored' },
         });
@@ -239,59 +204,164 @@
         try {
             await api(`/api/ignore/file/add?file_path=${encodeURIComponent(filePath)}&reason=${encodeURIComponent(reason)}`, { method: 'POST' });
             toast(`Ignoring ${filename}`, 'success');
-            loadActivity();
+            loadWaiting();
         } catch (e) {
             toast(e.message, 'error');
         }
     }
 
-    async function loadProcessedHistory() {
-        const body = document.getElementById('processedHistoryBody');
+    function folderName(path) {
+        const parts = String(path || '').split('/');
+        return parts.length > 1 ? parts[parts.length - 2] : '';
+    }
+
+    async function loadProcessed() {
+        const list = document.getElementById('processedList');
         try {
-            const rows = await api('/api/processed/history?limit=50');
+            const rows = await api('/api/processed/history?limit=20');
             if (!rows.length) {
-                body.innerHTML = '<tr><td colspan="4" class="empty">No files processed yet.</td></tr>';
+                list.innerHTML = '<p class="empty">Nothing added yet.</p>';
                 return;
             }
-            body.innerHTML = rows.map(file => `
-                <tr>
-                    <td class="break"><strong>${escapeHtml(file.movie_name || file.filename)}</strong>${file.year ? ` (${escapeHtml(file.year)})` : ''}
-                        <div class="meta muted">${escapeHtml(file.destination_path || '')}</div></td>
-                    <td>${file.language ? `<span class="badge badge-success">${escapeHtml(file.language)}</span>` : ''}</td>
-                    <td class="nowrap">${formatTime(file.created_at)}</td>
-                    <td><button type="button" class="btn btn-sm" title="Move the file back to where it came from"
-                        onclick="reverseProcessed(${file.id}, ${jsArg(file.movie_name || file.filename)})">Undo</button></td>
-                </tr>
-            `).join('');
+            list.innerHTML = rows.map(file => {
+                const name = file.movie_name || file.filename;
+                const year = file.year && file.year !== 'Unknown' ? ` (${escapeHtml(file.year)})` : '';
+                const lang = file.language ? `<span class="badge badge-success">${escapeHtml(file.language)}</span> ` : '';
+                const replaced = file.action === 'replace' ? ' · replaced an older copy' : '';
+                return `
+                    <div class="list-item tone-success">
+                        <div class="main">
+                            <strong>${escapeHtml(name)}</strong>${year}
+                            <div class="meta">${lang}${formatTime(file.created_at)}${replaced}</div>
+                        </div>
+                        <div class="side">
+                            <button type="button" class="btn btn-sm btn-link" title="Move the file back to the watch folder"
+                                onclick="reverseProcessed(${file.id}, ${jsArg(name)})">Undo</button>
+                        </div>
+                    </div>`;
+            }).join('');
         } catch (e) {
-            body.innerHTML = '<tr><td colspan="4" class="empty" style="color: var(--danger);">Could not load processed files.</td></tr>';
+            list.innerHTML = '<p class="empty" style="color: var(--danger);">Could not load added files.</p>';
         }
     }
 
     async function reverseProcessed(id, name) {
         const ok = await confirmDialog({
             title: 'Undo this move?',
-            message: `"${name}" will be moved back to its original folder.`,
+            message: `"${name}" will be moved back to the folder it came from.`,
             confirmText: 'Undo move',
         });
         if (!ok) return;
         try {
             await api(`/api/processed/reverse/${id}`, { method: 'POST' });
             toast(`Moved ${name} back`, 'success');
-            loadProcessedHistory();
-            loadActivity();
+            refreshAll();
         } catch (e) {
             toast('Undo failed: ' + e.message, 'error');
         }
     }
 
+    // ---------- Manual match picker ----------
+
+    function openMatch(filePath) {
+        matchPath = filePath;
+        document.getElementById('matchFile').textContent = baseName(filePath);
+        document.getElementById('matchQuery').value = '';
+        document.getElementById('matchYear').value = '';
+        document.getElementById('matchModal').hidden = false;
+        document.body.classList.add('modal-open');
+        loadCandidates();
+    }
+
+    function closeMatch() {
+        matchPath = null;
+        document.getElementById('matchModal').hidden = true;
+        document.body.classList.remove('modal-open');
+    }
+
+    document.getElementById('matchModal').addEventListener('click', e => {
+        if (e.target.id === 'matchModal') closeMatch();
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && matchPath && !document.querySelector('.modal:not(#matchModal)')) closeMatch();
+    });
+
+    async function loadCandidates(query = '', year = '') {
+        const box = document.getElementById('matchCandidates');
+        box.innerHTML = '<p class="empty">Looking up TMDB...</p>';
+        const params = new URLSearchParams({ file_path: matchPath });
+        if (query) params.set('query', query);
+        if (year) params.set('year', year);
+        try {
+            const data = await api('/api/match/candidates?' + params);
+            if (!data.candidates.length) {
+                box.innerHTML = `<p class="empty">${query ? 'No movies found. Try another title or drop the year.' : 'TMDB had nothing close. Search for the title below.'}</p>`;
+                return;
+            }
+            box.innerHTML = data.candidates.map(c => {
+                const poster = c.poster_path
+                    ? `<img src="https://image.tmdb.org/t/p/w92${escapeHtml(c.poster_path)}" alt="" loading="lazy">`
+                    : '<div class="no-poster"></div>';
+                const details = [c.year, LANGUAGES[c.original_language] || c.original_language.toUpperCase()].filter(Boolean);
+                const aka = c.original_title && c.original_title !== c.title ? `<div class="meta">${escapeHtml(c.original_title)}</div>` : '';
+                const label = `${c.title}${c.year ? ` (${c.year})` : ''}`;
+                return `
+                    <button type="button" class="candidate" onclick="pickMatch(${c.tmdb_id}, ${jsArg(label)})">
+                        ${poster}
+                        <span class="candidate-text">
+                            <strong>${escapeHtml(c.title)}</strong>
+                            <span class="meta">${escapeHtml(details.join(' · '))}</span>
+                            ${aka}
+                            ${c.overview ? `<span class="overview">${escapeHtml(c.overview)}</span>` : ''}
+                        </span>
+                    </button>`;
+            }).join('');
+        } catch (e) {
+            box.innerHTML = `<p class="empty" style="color: var(--danger);">${escapeHtml(e.message)}</p>`;
+        }
+    }
+
+    function searchMatch(event) {
+        event.preventDefault();
+        const query = document.getElementById('matchQuery').value.trim();
+        const year = document.getElementById('matchYear').value.trim();
+        if (year && !/^\d{4}$/.test(year)) {
+            toast('Year should be four digits, like 2026', 'error');
+            return;
+        }
+        document.activeElement.blur();  // close the iPhone keyboard so the results are visible
+        loadCandidates(query, year);
+    }
+
+    async function pickMatch(tmdbId, label) {
+        const filePath = matchPath;
+        const ok = await confirmDialog({
+            title: `File as ${label}?`,
+            message: `Filearr will move "${baseName(filePath)}" into your library as ${label}.`,
+            confirmText: 'File it',
+        });
+        if (!ok) return;
+        try {
+            const res = await api('/api/match/apply', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ file_path: filePath, tmdb_id: tmdbId }),
+            });
+            closeMatch();
+            toast(res.message || `Filed as ${label}`, 'success');
+            refreshAll();
+        } catch (e) {
+            toast(e.message, 'error');
+        }
+    }
+
     function refreshAll() {
         loadStats();
-        loadActivity();
-        loadProcessedHistory();
+        loadWaiting();
+        loadProcessed();
     }
 
     refreshAll();
-    setInterval(refreshAll, 8000);
+    setInterval(() => { if (!matchPath) refreshAll(); }, 8000);
 </script>
 {% endblock %}

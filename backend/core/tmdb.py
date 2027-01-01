@@ -278,3 +278,75 @@ def get_movie_metadata(filename, pre_guess=None):
         'year': str(year) if year else "Unknown",
         'tmdb_id': None
     }
+
+MAX_CANDIDATES = 6  # choices offered in the dashboard for a low-confidence file
+CANDIDATE_RESULTS = 10  # TMDB results looked at per search
+
+def _candidate(res, score):
+    return {
+        'tmdb_id': res['id'],
+        'title': res.get('title') or res.get('original_title') or '',
+        'original_title': res.get('original_title') or '',
+        'year': (res.get('release_date') or '')[:4],
+        'original_language': res.get('original_language') or '',
+        'overview': res.get('overview') or '',
+        'poster_path': res.get('poster_path'),
+        'score': round(score, 3),
+    }
+
+def search_candidates(filename, query=None, year=None, limit=MAX_CANDIDATES):
+    """
+    Likely TMDB films for a file, best first, with no confidence cut-off: the choices shown in the
+    dashboard when the matcher wasn't sure. With a query, searches that title (and year) instead of
+    the ones read from the filename. TMDB errors are raised.
+    """
+    tmdb_key = config_service.get_setting("TMDB_API_KEY")
+    if tmdb_key:
+        tmdb.API_KEY = tmdb_key
+    cleaned = clean_filename(filename)
+    if query and query.strip():
+        titles = [query.strip()]
+    else:
+        guess = guessit(cleaned)
+        year = guess.get('year')
+        titles = filename_titles(filename, guess)
+    language = TMDB_LANGUAGES.get(extract_filename_language(cleaned))
+
+    search = tmdb.Search()
+    best = {}  # tmdb id -> (score, first seen, result)
+    for title in titles:
+        searches = [{'query': title, 'year': year}, {'query': title}] if year else [{'query': title}]
+        for params in searches:
+            for res in search.movie(**params).get('results', [])[:CANDIDATE_RESULTS]:
+                if not res.get('id'):
+                    continue
+                score = title_score(title, res)
+                res_year = (res.get('release_date') or '')[:4]
+                if year and res_year.isdigit():
+                    gap = abs(int(year) - int(res_year))
+                    score += YEAR_BONUS if gap == 0 else YEAR_BONUS / 2 if gap == 1 else 0
+                if language and res.get('original_language') == language:
+                    score += LANGUAGE_BONUS
+                elif language in INDIAN_LANGUAGES and res.get('original_language') in INDIAN_LANGUAGES:
+                    score += REGIONAL_BONUS
+                seen = best.get(res['id'])
+                if seen is None or score > seen[0]:
+                    best[res['id']] = (score, seen[1] if seen else len(best), res)
+
+    ranked = sorted(best.values(), key=lambda item: (-item[0], item[1]))
+    return [_candidate(res, score) for score, _, res in ranked[:limit]]
+
+def get_movie_by_id(tmdb_id):
+    """Metadata for a film picked by hand, in the same shape get_movie_metadata returns. TMDB errors are raised."""
+    tmdb_key = config_service.get_setting("TMDB_API_KEY")
+    if tmdb_key:
+        tmdb.API_KEY = tmdb_key
+    info = tmdb.Movies(int(tmdb_id)).info()
+    return {
+        'title': info.get('title') or info.get('original_title'),
+        'year': (info.get('release_date') or '')[:4] or "Unknown",
+        'tmdb_id': info['id'],
+        'overview': info.get('overview'),
+        'poster_path': info.get('poster_path'),
+        'original_language': info.get('original_language', 'und'),
+    }

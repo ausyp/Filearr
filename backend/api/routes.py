@@ -34,7 +34,9 @@ async def health():
 async def dashboard(request: Request, db: Session = Depends(get_db)):
     recent_files = db.query(ProcessedFile).order_by(ProcessedFile.created_at.desc()).limit(50).all()
     rejected_files = db.query(RejectedFile).order_by(RejectedFile.created_at.desc()).limit(20).all()
-    error_logs = db.query(ErrorLog).order_by(ErrorLog.timestamp.desc()).limit(20).all()
+    from datetime import datetime, timedelta
+    since = datetime.utcnow() - timedelta(hours=24)  # older errors are on /api/logs/errors
+    error_logs = db.query(ErrorLog).filter(ErrorLog.timestamp >= since).order_by(ErrorLog.timestamp.desc()).limit(5).all()
     from backend.core.watcher import watcher_manager
     watch_path = watcher_manager.watched_path or "Not Active"
     
@@ -338,6 +340,102 @@ async def get_monitoring_activity(limit: int = 50, db: Session = Depends(get_db)
 
     combined.sort(key=lambda x: x['timestamp'], reverse=True)
     return combined[:limit]
+
+# ---------- Watch folder and manual matching ----------
+
+LOW_CONFIDENCE = "Low TMDB confidence"
+HIDDEN_ACTIONS = ("processed", "rejected", "ignored")  # shown elsewhere, or chosen by the user
+
+class MatchRequest(BaseModel):
+    file_path: str
+    tmdb_id: int
+
+def watch_dir():
+    from backend.core.watcher import watcher_manager
+    from backend.core.config_service import config_service
+    return watcher_manager.watched_path or config_service.get_setting("INPUT_DIR")
+
+def checked_watch_file(file_path: str):
+    """The file's real path if it is a media file inside the watch folder, else a 400/404"""
+    from backend.core.processor import is_media_file
+    root = watch_dir()
+    if not root or not file_path:
+        raise HTTPException(status_code=400, detail="No watch folder is set")
+    real, real_root = os.path.realpath(file_path), os.path.realpath(root)
+    if os.path.commonpath([real, real_root]) != real_root or not is_media_file(real):
+        raise HTTPException(status_code=400, detail="Only media files in the watch folder can be matched")
+    if not os.path.isfile(real):
+        raise HTTPException(status_code=404, detail="File is no longer in the watch folder")
+    return real
+
+@router.get("/api/watch-folder")
+def get_watch_folder(limit: int = 50, db: Session = Depends(get_db)):
+    """
+    Files still waiting in the watch folder, one row per file with its latest outcome
+    (working, skipped, failed), newest first. Low-confidence movies can be matched by hand.
+    """
+    from sqlalchemy import func
+    latest = db.query(func.max(WatcherLog.id)).group_by(WatcherLog.file_path)
+    rows = (
+        db.query(WatcherLog)
+        .filter(WatcherLog.id.in_(latest), WatcherLog.action.notin_(HIDDEN_ACTIONS))
+        .order_by(WatcherLog.id.desc())
+        .limit(500)
+        .all()
+    )
+    items = []
+    for row in rows:
+        if not os.path.isfile(row.file_path):
+            continue  # moved or deleted outside Filearr
+        reason = row.reason or ""
+        items.append({
+            "file_path": row.file_path,
+            "filename": os.path.basename(row.file_path),
+            "action": row.action,
+            "reason": reason,
+            "timestamp": row.timestamp.isoformat(),
+            "needs_match": row.action == "skipped" and reason == LOW_CONFIDENCE,
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+@router.get("/api/match/candidates")
+def get_match_candidates(file_path: str, query: str = None, year: int = None):
+    """TMDB films this file might be, best first; with query (and year), a search by hand"""
+    from backend.core.tmdb import search_candidates
+    real = checked_watch_file(file_path)
+    try:
+        candidates = search_candidates(os.path.basename(real), query=query, year=year)
+    except Exception as e:
+        logger.error(f"TMDB candidate search failed for {real}: {e}")
+        raise HTTPException(status_code=502, detail="Could not reach TMDB. Try again in a moment.")
+    return {"filename": os.path.basename(real), "candidates": candidates}
+
+@router.post("/api/match/apply")
+def apply_match(req: MatchRequest):
+    """File a movie under the TMDB match the user picked"""
+    from backend.core.processor import process_with_match
+    from backend.core.watcher import watcher_manager, log_watcher_event
+    real = checked_watch_file(req.file_path)
+    # Keep the watcher off this file while it is being moved
+    with watcher_manager.pending_lock:
+        if req.file_path in watcher_manager.pending or real in watcher_manager.pending:
+            return JSONResponse(status_code=409, content={"status": "error", "message": "Filearr is checking this file right now. Try again in a minute."})
+        watcher_manager.pending.add(real)
+    try:
+        result = process_with_match(real, req.tmdb_id)
+    except Exception as e:
+        logger.error(f"Manual match failed for {real}: {e}")
+        log_watcher_event("manual", real, "failed", str(e))
+        return JSONResponse(status_code=502, content={"status": "error", "message": f"Could not file it: {e}"})
+    finally:
+        with watcher_manager.pending_lock:
+            watcher_manager.pending.discard(real)
+    log_watcher_event("manual", real, result.get("status", "processed"), result.get("reason"))
+    if result.get("status") != "processed":
+        return JSONResponse(status_code=400, content={"status": "error", "message": result.get("reason") or "Not filed"})
+    return {"status": "success", "message": result.get("reason")}
 
 @router.get("/api/ignore/patterns")
 async def get_ignore_patterns():
