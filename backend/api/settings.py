@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
+from backend.version import APP_COMMIT, version_label
 from backend.core.config_service import config_service
 from backend.core.directory_service import directory_service
 import logging
@@ -8,6 +9,7 @@ import os
 
 router = APIRouter()
 templates = Jinja2Templates(directory="frontend/templates")
+templates.env.globals.update(app_version=version_label(), app_commit=APP_COMMIT)
 logger = logging.getLogger(__name__)
 
 from backend.core.watcher import watcher_manager

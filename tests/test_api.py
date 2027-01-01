@@ -29,7 +29,27 @@ def test_head_root_is_allowed():
 
 
 def test_health():
-    assert client.get("/health").json()["status"] == "ok"
+    body = client.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["version"]  # "dev" locally, the PR number in CI-built images
+
+
+@pytest.mark.parametrize("page", ["/", "/cleanup", "/settings"])
+def test_pages_show_version_badge(page):
+    assert 'class="app-version"' in client.get(page).text
+
+
+def test_version_label():
+    from backend.version import version_label
+    import backend.version as v
+    old = v.APP_VERSION
+    try:
+        v.APP_VERSION = "12"
+        assert version_label() == "PR #12"
+        v.APP_VERSION = "dev"
+        assert version_label() == "dev"
+    finally:
+        v.APP_VERSION = old
 
 
 @pytest.mark.parametrize("page", ["/", "/cleanup", "/monitoring", "/settings"])  # /monitoring redirects to /
