@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request, BackgroundTasks, Query, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
+from backend.version import APP_VERSION, APP_COMMIT, version_label
 from backend.db.database import get_db
 from backend.db.models import ProcessedFile, RejectedFile, ErrorLog, CleanupLog, WatcherLog
 from sqlalchemy.orm import Session
@@ -22,12 +23,18 @@ class CleanupRequest(BaseModel):
 
 router = APIRouter()
 templates = Jinja2Templates(directory="frontend/templates")
+templates.env.globals.update(app_version=version_label(), app_commit=APP_COMMIT)
 
 @router.get("/health")
 async def health():
     """Lightweight liveness check for uptime monitors / Docker healthchecks"""
     from backend.core.watcher import watcher_manager
-    return {"status": "ok", "watcher": "running" if watcher_manager.is_running else "stopped"}
+    return {
+        "status": "ok",
+        "watcher": "running" if watcher_manager.is_running else "stopped",
+        "version": APP_VERSION,
+        "commit": APP_COMMIT,
+    }
 
 # HEAD is accepted so uptime monitors pinging "/" don't get 405
 @router.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)

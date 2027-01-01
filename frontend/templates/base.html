@@ -19,8 +19,11 @@
 
     <main class="main-content">
         <div class="page-header">
-            <h1>{{ self.title() }}</h1>
-            {% block subtitle %}{% endblock %}
+            <div class="page-header-text">
+                <h1>{{ self.title() }}</h1>
+                {% block subtitle %}{% endblock %}
+            </div>
+            <span class="app-version" title="Filearr build {{ app_version }}{{ ' · ' ~ app_commit if app_commit }}">{{ app_version }}</span>
         </div>
 
         {% block content %}{% endblock %}
