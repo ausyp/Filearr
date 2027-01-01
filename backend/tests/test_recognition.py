@@ -277,5 +277,49 @@ class TestRecognition(unittest.TestCase):
         mock_search.return_value.movie.return_value = {'results': [movie(1760937, 'Merry Christmas, Dude.', '2026-12-01')]}
         self.assertIsNone(get_movie_metadata("Merry Christmas (2026) Malayalam TRUE WEB-DL - 1080p.mkv")['tmdb_id'])
 
+    def search_by_query(self, mock_search, catalogue):
+        """catalogue: {query: [results]}; any other query finds nothing"""
+        mock_search.return_value.movie.side_effect = lambda query, year=None: {'results': catalogue.get(query, [])}
+
+    @patch('backend.core.tmdb.tmdb.Search')
+    @patch('backend.core.tmdb.config_service')
+    def test_chapter_title_listed_without_subtitle(self, mock_config, mock_search):
+        mock_config.get_setting.return_value = "fake_key"
+        self.search_by_query(mock_search, {'Mayan Chapter 1': [movie(1, 'Mayan: Chapter 1', '2026-05-01', 'ml')]})
+        for name in ("Mayan.Chapter.1.Beyond.the.Shadows.2026.1080p.mkv",
+                     "Mayan.Chapter.1.Beyond.the.Shadows.2026.1080p.JioHot.001.mkv"):
+            self.assertEqual(get_movie_metadata(name)['tmdb_id'], 1, name)
+
+    @patch('backend.core.tmdb.tmdb.Search')
+    @patch('backend.core.tmdb.config_service')
+    def test_chapter_title_listed_by_subtitle_or_name(self, mock_config, mock_search):
+        mock_config.get_setting.return_value = "fake_key"
+        self.search_by_query(mock_search, {'Mayan Beyond the Shadows': [movie(2, 'Mayan: Beyond the Shadows', '2026-05-01', 'ml')]})
+        self.assertEqual(get_movie_metadata("Mayan.Chapter.1.Beyond.the.Shadows.2026.1080p.mkv")['tmdb_id'], 2)
+        self.search_by_query(mock_search, {'Mayan': [movie(3, 'Mayan', '2026-05-01', 'ml'), movie(4, 'Mayan', '2019-01-01', 'en')]})
+        self.assertEqual(get_movie_metadata("Mayan.Chapter.1.Beyond.the.Shadows.2026.1080p.mkv")['tmdb_id'], 3)
+
+    @patch('backend.core.tmdb.tmdb.Search')
+    @patch('backend.core.tmdb.config_service')
+    def test_series_name_needs_close_year(self, mock_config, mock_search):
+        """"Kantara Chapter 1 (2025)" is not Kantara (2022), even though that one streamed in 2025"""
+        mock_config.get_setting.return_value = "fake_key"
+        self.search_by_query(mock_search, {'Kantara': [movie(5, 'Kantara', '2022-09-30', 'kn')]})
+        self.set_tmdb_extras({}, {5: [('2025-03-01', 4)]})
+        self.assertIsNone(get_movie_metadata("Kantara.Chapter.1.2025.1080p.mkv")['tmdb_id'])
+
+    def test_chapter_titles_tried_after_full_title(self):
+        self.assertEqual(filename_titles("Mayan.Chapter.1.Beyond.the.Shadows.2026.1080p.mkv",
+                                         {'title': 'Mayan Chapter 1 Beyond the Shadows', 'year': 2026}),
+                         ['Mayan Chapter 1 Beyond the Shadows', 'Mayan Chapter 1', 'Mayan Beyond the Shadows', 'Mayan'])
+
+    @patch('backend.core.tmdb.tmdb.Search')
+    @patch('backend.core.tmdb.config_service')
+    def test_uploader_tag_dropped(self, mock_config, mock_search):
+        mock_config.get_setting.return_value = "fake_key"
+        self.search_by_query(mock_search, {'Varsham': [movie(6, 'Varsham', '2004-01-14', 'te')]})
+        result = get_movie_metadata("@manamoviesmowa_Varsham_2004_Telugu_True_HDRip_1080p_x265_HEVC_ DD5.mkv")
+        self.assertEqual((result['title'], result['tmdb_id']), ('Varsham', 6))
+
 if __name__ == '__main__':
     unittest.main()
