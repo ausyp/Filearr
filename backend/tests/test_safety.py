@@ -54,6 +54,12 @@ class TestSafety(unittest.TestCase):
         self.assertTrue(allowed, reason)
         self.assertEqual((guess['title'], guess['year']), ('Prathichaya', 2026))
 
+    @patch('backend.core.safety.os.path.getsize', return_value=400 * 1024 * 1024)
+    def test_uploader_tag_dropped(self, _):
+        allowed, reason, guess = evaluate_safety('/tmp/@manamoviesmowa_Varsham_2004_Telugu_True_HDRip_1080p_x265_HEVC_ DD5.mkv')
+        self.assertTrue(allowed, reason)
+        self.assertEqual((guess['title'], guess['year']), ('Varsham', 2004))
+
     @patch('backend.core.language.detect_language', return_value='eng')
     def test_filename_language_priority(self, _):
         filename_lang = extract_filename_language('Businessman.Tamil.2012.mkv')

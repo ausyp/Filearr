@@ -94,7 +94,7 @@ def release_years(movie_id):
         logger.warning(f"TMDB release dates lookup failed for {movie_id}: {e}")
         return frozenset()
 
-def year_fits(result, year, language=None):
+def year_fits(result, year, language=None, exact_year=False):
     """
     Filename year within +/- 1 of the TMDB year. Indian OTT rips are often named for their
     streaming year ("Kirkkan.2026" is the 2023 film), so a streaming/disc/TV release in the
@@ -105,12 +105,14 @@ def year_fits(result, year, language=None):
         return True
     if abs(int(year) - int(res_year)) <= 1:
         return True
+    if exact_year:
+        return False
     res_language = result.get("original_language")
     if language and res_language != language and not (language in INDIAN_LANGUAGES and res_language in INDIAN_LANGUAGES):
         return False  # "Cup.2026.Malayalam" is not a 2020 English short with a 2025 festival run
     return any(y.isdigit() and abs(int(year) - int(y)) <= 1 for y in release_years(result["id"]))
 
-def pick_best(title, year, results, strict, language=None, lookup_alternatives=False):
+def pick_best(title, year, results, strict, language=None, lookup_alternatives=False, exact_year=False):
     """
     Best scoring result above the threshold whose year fits (exact match only when strict), or None.
     Films in the filename's language get a small bonus.
@@ -123,7 +125,7 @@ def pick_best(title, year, results, strict, language=None, lookup_alternatives=F
                 score = title_score(title, res, alternative_titles(res["id"]))
         if score < (1.0 if strict else MIN_SIMILARITY):
             continue
-        if not year_fits(res, year, language):
+        if not year_fits(res, year, language, exact_year):
             logger.info(f"Year mismatch for '{title}': filename {year} vs TMDB {res.get('release_date')} ({res.get('title')})")
             continue
         if year and (res.get("release_date") or "")[:4] == str(year):
@@ -156,7 +158,32 @@ def filename_titles(filename, guess):
         prefix = re.sub(r"\s+", " ", prefix).strip(" -([")
         if prefix and normalize_title(prefix) not in (normalize_title(t) for t in titles):
             titles.append(prefix)
+
+    # "Mayan Chapter 1 Beyond the Shadows": TMDB usually lists only part of a chaptered title
+    for title in list(titles):
+        for variant in chapter_variants(title):
+            if normalize_title(variant) not in (normalize_title(t) for t in titles):
+                titles.append(variant)
     return titles
+
+CHAPTER_TITLE = re.compile(r"(?i)^(?P<base>.+?)\s+(?P<part>(?:chapter|part|vol(?:ume)?)\.?\s*(?:\d+|[ivx]+))\b\s*(?P<subtitle>.*)$")
+
+def chapter_variants(title):
+    """
+    Shorter titles to try for a "<Title> Chapter/Part N <Subtitle>" name, most specific first:
+    "Mayan Chapter 1", "Mayan Beyond the Shadows", then "Mayan". Each still has to pass the
+    usual similarity and year checks, and a short one like "Mayan" needs an exact TMDB match.
+    """
+    match = CHAPTER_TITLE.match(title.strip())
+    if not match:
+        return []
+    base, part = match["base"].strip(" -:"), match["part"]
+    subtitle = match["subtitle"].strip(" -:")
+    variants = [f"{base} {part}"]
+    if subtitle:
+        variants.append(f"{base} {subtitle}")
+    variants.append(base)
+    return variants
 
 def test_tmdb_api(api_key):
     """
@@ -177,25 +204,25 @@ def test_tmdb_api(api_key):
         logger.error(f"TMDB validation failed: {e}")
         return False, str(e)
 
-def find_movie(search, title, year, language):
+def find_movie(search, title, year, language, exact_year=False):
     """Search with the year, then without it; then check TMDB's alternative titles for those results."""
     # Short titles ("Gu", "Cup", "Haal") are easy to mis-match, so they need an exact title match
     strict = len(normalize_title(title).replace(" ", "")) < SHORT_TITLE_LENGTH
 
     with_year = search.movie(query=title, year=year).get('results', []) if year else []
-    best = pick_best(title, year, with_year, strict, language)
+    best = pick_best(title, year, with_year, strict, language, exact_year=exact_year)
     if best:
         return best
 
     logger.info(f"Low confidence or no result for '{title}' with year {year}. Retrying without year.")
     without_year = search.movie(query=title).get('results', [])
-    best = pick_best(title, year, without_year, strict, language)
+    best = pick_best(title, year, without_year, strict, language, exact_year=exact_year)
     if best:
         return best
 
     # TMDB search also matches alternative titles ("Daayam" finds "Inheritance"), so look at those
     for results in (with_year, without_year):
-        best = pick_best(title, year, results, strict, language, lookup_alternatives=True)
+        best = pick_best(title, year, results, strict, language, lookup_alternatives=True, exact_year=exact_year)
         if best:
             return best
     return None
@@ -212,11 +239,14 @@ def get_movie_metadata(filename, pre_guess=None):
         return None
 
     language = TMDB_LANGUAGES.get(extract_filename_language(clean_filename(filename)))
+    # A bare series name ("Mayan" from "Mayan Chapter 1") could be an earlier film in the series
+    # that later streamed, so it only counts when TMDB's year is within a year of the filename's
+    series_names = {normalize_title(v[-1]) for v in map(chapter_variants, titles) if v}
 
     try:
         search = tmdb.Search()
         for title in titles:
-            best_match = find_movie(search, title, year, language)
+            best_match = find_movie(search, title, year, language, exact_year=normalize_title(title) in series_names)
             if not best_match:
                 continue
 
